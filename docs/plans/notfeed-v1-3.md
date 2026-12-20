@@ -52,7 +52,7 @@ Além de preservar os campos de governança (`v = notfeed-auth/4`, `d`, `root_ke
 
 O Motor Zero-Trust **DEVE** aplicar **`REJECT` duro** a qualquer `notfeed-auth/4` que viole qualquer uma das regras abaixo:
 
-1. **Disjunção matemática obrigatória (`root_keys ∩ version_keys = ∅`):** nenhuma chave pública pode constar simultaneamente em `root_keys` e em `version_keys`, garantindo no nível do protocolo que chaves frias de governança nunca sejam usadas para aprovar versões cotidianas. Por disciplina de custódia, nenhuma `op_key` de transporte de canal em `channels`/`op_bindings` deve coincidir com chaves de `root_keys` nem possui validade para assinar `version.json`.
+1. **Disjunção mútua tripla obrigatória (`root_keys ∩ version_keys = ∅`, `root_keys ∩ op_keys = ∅` e `version_keys ∩ op_keys = ∅`):** nenhuma chave pública pode ser compartilhada entre `root_keys` (Anel 1), `version_keys` (Anel 2) e o conjunto `op_keys` das chaves quentes de transporte da época declaradas em `op_bindings` (distintas das Chaves em Uso de `root_keys` que ancoram o endereço raiz estável da identidade para publicar `notfeed-auth/4` e para `page_ref`; quando `op_bindings` estiver vazio, `op_keys = ∅` satisfaz a regra trivialmente). A comparação **DEVE** ocorrer sobre os **bytes canônicos normalizados da chave pública** (extraindo a chave bruta subjacente de `PeerID` libp2p, `npub` ou `multikey`, e normalizando `secp256k1` pela coordenada `X` de 32 bytes), aplicando **`REJECT` duro** caso o mesmo par criptográfico reapareça sob codificações distintas. Adicionalmente, nenhuma `op_key` possui validade para assinar `version.json`.
 2. **Unicidade interna e limites simultâneos nos dois anéis:** todas as chaves dentro de cada anel devem ser criptograficamente distintas (sem duplicatas), respeitando simultaneamente **`2 ≤ M < N ≤ 5`** em `root_keys` e **`2 ≤ M_ver < N_ver ≤ 5`** em `version_keys`. Configurações de chave única (`1-de-N`) ou sem reserva (`M = N`, como `2-de-2`, `3-de-3`, `4-de-4` e `5-de-5`) sofrem **`REJECT` duro** em qualquer um dos anéis.
 3. **Contagem por `Set` de chaves únicas em ambos os anéis:** tanto na verificação de `notfeed-auth/4` (Anel 1) quanto na verificação de `version.json` (Anel 2), o Motor Zero-Trust contabiliza em um conjunto (`Set`) exclusivamente as chaves públicas únicas com assinatura válida; assinaturas repetidas da mesma chave contam como 1 único voto.
 4. **Entropia independente e delegação local (CSR/TUF):** cada chave de `root_keys` e de `version_keys` nasce de entropia independente (proibida derivação compartilhada via BIP-39/HKDF); toda nova chave adicionada em qualquer anel exige prova criptográfica de posse (*proof of possession* — `PoP`), sem tráfego de chaves privadas pela rede e sem leitura ou *fingerprinting* físico de hardware.
@@ -153,7 +153,7 @@ flowchart LR
         R1["R1 · Backup Frio A"]
         R2["R2 · Backup Frio B"]
         R3["R3 · Backup Frio C (Reserva)"]
-        AUTH4["notfeed-auth/4 (epoch E)<br/>root_keys (2 <= M < N <= 5)<br/>version_keys (2 <= M_ver < N_ver <= 5)<br/>root_keys ∩ version_keys = ∅<br/>channels / op_bindings (Transporte L2)"]
+        AUTH4["notfeed-auth/4 (epoch E)<br/>root_keys (2 <= M < N <= 5)<br/>version_keys (2 <= M_ver < N_ver <= 5)<br/>op_bindings (op_keys L2)<br/>Disjunção Tripla Par-a-Par = ∅"]
         R1 & R2 -->|"Co-assinam (Set >= M)"| AUTH4
         R3 -. "Substitui R1 ou R2" .-> AUTH4
     end
@@ -177,7 +177,7 @@ flowchart LR
 
     subgraph ZT["L3 · Motor Zero-Trust (Leitor / Nó Comunitário)"]
         direction TB
-        C1{"1. notfeed-auth/4 válido?<br/>Set(root_keys) >= M<br/>2 <= M < N <= 5 · 2 <= M_ver < N_ver <= 5<br/>e root_keys ∩ version_keys = ∅"}
+        C1{"1. notfeed-auth/4 válido?<br/>Set(root_keys) >= M<br/>2 <= M < N <= 5 · 2 <= M_ver < N_ver <= 5<br/>Disjunção Tripla (root, version, op) = ∅?"}
         C2{"2. Nível 0 (< 2 KiB) válido?<br/>Raiz estrita {version.json, page/}<br/>link(page) == page_cid<br/>Set(version_keys) >= M_ver?"}
         C3{"3. Auditoria de page/ (N1 + N2):<br/>Hashes homogêneos · Anti-DAG-Bomb<br/>manifest.json == (genesis_id, epoch, seq)?"}
         OK["COMMIT — Consome e Exibe page/"]
@@ -209,7 +209,7 @@ flowchart LR
 ## 7. Checklist Delta de Conformidade (v1.3)
 
 - [ ] **Dois Anéis `2-de-3` em `notfeed-auth/4`:** o Motor Zero-Trust impõe simultaneamente `2 ≤ M < N ≤ 5` em `root_keys` e `2 ≤ M_ver < N_ver ≤ 5` em `version_keys`, aplicando **`REJECT` duro** a configurações de chave única (`1-de-N`) ou sem reserva (`M = N`, como `2-de-2`, `3-de-3`) em qualquer anel, e exibindo alerta transparente em reduções válidas de limiar.
-- [ ] **Disjunção estrita (`root_keys ∩ version_keys = ∅`):** rejeição imediata caso uma mesma chave pública apareça nos dois anéis ou duplicada dentro do mesmo anel; `op_key` de canal em L2 não possui autoridade para assinar `version.json`.
+- [ ] **Disjunção mútua tripla (`root_keys ∩ version_keys = ∅`, `root_keys ∩ op_keys = ∅` e `version_keys ∩ op_keys = ∅`):** **`REJECT` duro** (comparado sobre os bytes canônicos normalizados da chave pública, incluindo coordenada `X` de 32 bytes para `secp256k1` e extração de `PeerID`/`npub`/`multikey`) caso uma mesma chave apareça em mais de um conjunto entre `root_keys`, `version_keys` e `op_keys` (`op_bindings`), ou duplicada no mesmo anel; `op_key` de canal em L2 não possui autoridade para assinar `version.json`.
 - [ ] **Envelope Raiz de 2 Entradas (`PageRootCID/{ version.json, page/ }`):** `PageRootCID` é um diretório UnixFS canônico contendo exclusivamente `version.json` (Nível 0, teto rígido de 16 KiB) e `page/` (`CID_page`), com `link("page") == version.payload.page_cid` e homogeneidade de hash (`sha2-256` ou `sha3-512`) em toda a árvore; todos os canais L2 anunciam apenas `PageRootCID`.
 - [ ] **Validação prioritária do Nível 0 e imunidade a bloqueio forjado:** em `.car` e `?tier=1`, o Nível 0 precede Nível 1 e Nível 2; o Motor Zero-Trust valida `Set(version_keys) >= M_ver` sobre `version.json` nos primeiros kilobytes **antes** de baixar/processar `page/` e **antes** de contabilizar na janela anti-spam de 6 horas (falhas no Nível 0 sofrem `REJECT` sem incrementar o contador anti-spam da página).
 - [ ] **Proibição de co-localização em `version_keys`:** aplicativos publicadores armazenam no máximo 1 chave privada de `version_keys` por dispositivo/host, com suporte a QR/cartão/pen-drive/token físico para criadores com aparelho único, sem *fingerprinting* físico de hardware.
